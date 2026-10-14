@@ -104,10 +104,9 @@ class _HomePageState extends State<HomePage> {
                                                       borderRadius:
                                                           Round.primary,
                                                       child: IntrinsicHeight(
-                                                        // <- Isso força o Stack a medir baseado no conteúdo mais alto
                                                         child: Stack(
                                                           children: [
-                                                            // Background do delete (vermelho) — filete sempre visível
+                                                            // Gradiente azul (clonar) → vermelho (excluir)
                                                             Positioned.fill(
                                                               child: Container(
                                                                 margin:
@@ -117,39 +116,89 @@ class _HomePageState extends State<HomePage> {
                                                                             12),
                                                                 decoration:
                                                                     BoxDecoration(
-                                                                  color:
-                                                                      AppColors
-                                                                          .red,
                                                                   borderRadius:
                                                                       Round
                                                                           .primary,
-                                                                ),
-                                                                alignment: Alignment
-                                                                    .centerRight,
-                                                                padding:
-                                                                    const EdgeInsets
-                                                                        .only(
-                                                                        right:
-                                                                            10),
-                                                                child:
-                                                                    const Icon(
-                                                                  Icons.delete,
-                                                                  color:
+                                                                  gradient:
+                                                                      const LinearGradient(
+                                                                    begin: Alignment
+                                                                        .centerLeft,
+                                                                    end: Alignment
+                                                                        .centerRight,
+                                                                    colors: [
                                                                       AppColors
-                                                                          .white,
-                                                                  size: 20,
+                                                                          .blue,
+                                                                      AppColors
+                                                                          .red,
+                                                                    ],
+                                                                  ),
+                                                                ),
+                                                                child:
+                                                                    const Row(
+                                                                  children: [
+                                                                    Padding(
+                                                                      padding: EdgeInsets
+                                                                          .only(
+                                                                              left: 4),
+                                                                      child:
+                                                                          Icon(
+                                                                        Icons
+                                                                            .content_copy,
+                                                                        color: AppColors
+                                                                            .white,
+                                                                        size:
+                                                                            14,
+                                                                      ),
+                                                                    ),
+                                                                    Spacer(),
+                                                                    Padding(
+                                                                      padding: EdgeInsets
+                                                                          .only(
+                                                                              right: 4),
+                                                                      child:
+                                                                          Icon(
+                                                                        Icons
+                                                                            .delete,
+                                                                        color: AppColors
+                                                                            .white,
+                                                                        size:
+                                                                            14,
+                                                                      ),
+                                                                    ),
+                                                                  ],
                                                                 ),
                                                               ),
                                                             ),
-                                                            // Card deslocado ~10% à esquerda (hint de swipe)
                                                             Dismissible(
-                                                              key: UniqueKey(),
+                                                              key: ValueKey(
+                                                                  'dismiss-${course.code}'),
                                                               direction:
                                                                   DismissDirection
-                                                                      .endToStart,
+                                                                      .horizontal,
                                                               confirmDismiss:
                                                                   (direction) async {
-                                                                // Confirma só personalizada (delete permanente na API)
+                                                                if (direction ==
+                                                                    DismissDirection
+                                                                        .startToEnd) {
+                                                                  commonController
+                                                                      .setPreviousPage(
+                                                                          '/home');
+                                                                  if (!context
+                                                                      .mounted) {
+                                                                    return false;
+                                                                  }
+                                                                  await Navigator.of(
+                                                                          context)
+                                                                      .pushNamed(
+                                                                    '/create-custom',
+                                                                    arguments: {
+                                                                      'course':
+                                                                          course,
+                                                                    },
+                                                                  );
+                                                                  return false;
+                                                                }
+
                                                                 if (course
                                                                     .isCustom) {
                                                                   final confirmed =
@@ -232,17 +281,21 @@ class _HomePageState extends State<HomePage> {
                                                                 color: Colors
                                                                     .transparent,
                                                               ),
+                                                              secondaryBackground:
+                                                                  Container(
+                                                                color: Colors
+                                                                    .transparent,
+                                                              ),
                                                               child: Padding(
-                                                                // ~10% à direita = filete vermelho de hint
                                                                 padding:
                                                                     const EdgeInsets
-                                                                        .only(
-                                                                        right:
-                                                                            32),
+                                                                        .symmetric(
+                                                                        horizontal:
+                                                                            14),
                                                                 child:
                                                                     CurrentCourseCard(
-                                                                  key:
-                                                                      UniqueKey(),
+                                                                  key: ValueKey(
+                                                                      'card-${course.code}'),
                                                                   index: index,
                                                                   finalScore:
                                                                       finalScore,

@@ -112,6 +112,7 @@ abstract class CreateCustomCourseControllerBase with Store {
     double assignmentWeight = 0.5,
     List<Map<String, dynamic>> exams = const [],
     List<Map<String, dynamic>> assignments = const [],
+    String? examsCode,
   }) async {
     clearErrors();
     submitting = true;
@@ -153,6 +154,8 @@ abstract class CreateCustomCourseControllerBase with Store {
                 })
             .toList(),
         'courses': <String, dynamic>{},
+        if (examsCode != null && examsCode.trim().isNotEmpty)
+          'examsCode': examsCode.trim().toUpperCase(),
       };
 
       final created = await _service.createCustomCourse(body);

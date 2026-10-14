@@ -69,7 +69,8 @@ mixin _$CreateCustomCourseController
       double examWeight = 0.5,
       double assignmentWeight = 0.5,
       List<Map<String, dynamic>> exams = const [],
-      List<Map<String, dynamic>> assignments = const []}) {
+      List<Map<String, dynamic>> assignments = const [],
+      String? examsCode}) {
     return _$submitAsyncAction.run(() => super.submit(
         code: code,
         name: name,
@@ -77,7 +78,8 @@ mixin _$CreateCustomCourseController
         examWeight: examWeight,
         assignmentWeight: assignmentWeight,
         exams: exams,
-        assignments: assignments));
+        assignments: assignments,
+        examsCode: examsCode));
   }
 
   late final _$CreateCustomCourseControllerBaseActionController =

@@ -1,4 +1,7 @@
 import 'package:dev_medias_front_flutter/app/controller/create_custom_course_controller.dart';
+import 'package:dev_medias_front_flutter/app/model/course.dart';
+import 'package:dev_medias_front_flutter/app/service/exams_code_templates.dart';
+import 'package:dev_medias_front_flutter/app/service/grade_api_payload.dart';
 import 'package:dev_medias_front_flutter/app/utils/theme/app_colors.dart';
 import 'package:dev_medias_front_flutter/app/utils/theme/measurements.dart';
 import 'package:dev_medias_front_flutter/app/widgets/common/navigation_top_bar.dart';
@@ -10,7 +13,7 @@ class _GradeRow {
   final TextEditingController nameController;
   final TextEditingController weightController;
 
-  _GradeRow({String name = '', String weight = '1'})
+  _GradeRow({String name = '', String weight = '0'})
       : nameController = TextEditingController(text: name),
         weightController = TextEditingController(text: weight);
 
@@ -25,12 +28,14 @@ class _GradeRow {
     final weight =
         double.tryParse(weightController.text.trim().replaceAll(',', '.'));
     if (weight == null) return null;
-    return {'name': name, 'weight': weight};
+    return {'name': name, 'weight': weight.clamp(0.0, 1.0)};
   }
 }
 
 class CreateCustomCoursePage extends StatefulWidget {
-  const CreateCustomCoursePage({super.key});
+  final CourseModel? initialCourse;
+
+  const CreateCustomCoursePage({super.key, this.initialCourse});
 
   @override
   State<CreateCustomCoursePage> createState() => _CreateCustomCoursePageState();
@@ -45,18 +50,87 @@ class _CreateCustomCoursePageState extends State<CreateCustomCoursePage> {
   final _assignmentWeightController = TextEditingController(text: '0');
   final _codeFocus = FocusNode();
 
-  final List<_GradeRow> _exams = [_GradeRow(name: 'P1', weight: '1')];
+  final List<_GradeRow> _exams = [];
   final List<_GradeRow> _assignments = [];
 
   bool _syncingComponentWeights = false;
+  bool _applyingTemplate = false;
+  String _selectedExamsCodeId = kCustomExamsCodeId;
   String? _localFormError;
+  bool _didPrefill = false;
 
   @override
   void initState() {
     super.initState();
     _examWeightController.addListener(_onExamWeightEdited);
     _assignmentWeightController.addListener(_onAssignmentWeightEdited);
-    _syncComponentWeightsFromLists();
+
+    if (widget.initialCourse != null) {
+      _prefillFromCourse(widget.initialCourse!);
+    } else {
+      _exams.add(_GradeRow(name: 'P1', weight: '1'));
+      _syncComponentWeightsFromLists();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_didPrefill) return;
+    final args = ModalRoute.of(context)?.settings.arguments;
+    if (args is Map &&
+        args['course'] is CourseModel &&
+        widget.initialCourse == null) {
+      _didPrefill = true;
+      _prefillFromCourse(args['course'] as CourseModel);
+    }
+  }
+
+  void _prefillFromCourse(CourseModel course) {
+    _applyingTemplate = true;
+    for (final row in _exams) {
+      row.dispose();
+    }
+    for (final row in _assignments) {
+      row.dispose();
+    }
+    _exams.clear();
+    _assignments.clear();
+
+    _nameController.text = '${course.name} (cópia)';
+    _codeController.text = '';
+    _periodController.text =
+        course.period == 'Sem período' ? '' : course.period;
+
+    final template = resolveExamsCodeTemplate(course.examsCode);
+    _selectedExamsCodeId = template.id;
+
+    final examWeight = normalizeCourseComponentWeight(course.examWeight);
+    final assignmentWeight =
+        normalizeCourseComponentWeight(course.assignmentWeight);
+    _examWeightController.text = _formatWeight(examWeight);
+    _assignmentWeightController.text = _formatWeight(assignmentWeight);
+
+    for (final exam in course.exams ?? <dynamic>[]) {
+      final name = exam.name as String? ?? 'Prova';
+      final weight = normalizeGradeWeight(exam.weight);
+      _exams.add(_GradeRow(name: name, weight: _formatWeight(weight)));
+    }
+    for (final assignment in course.assignments ?? <dynamic>[]) {
+      final name = assignment.name as String? ?? 'Trabalho';
+      final weight = normalizeGradeWeight(assignment.weight);
+      _assignments
+          .add(_GradeRow(name: name, weight: _formatWeight(weight)));
+    }
+
+    if (_exams.isEmpty && _assignments.isEmpty) {
+      _exams.add(_GradeRow(name: 'P1', weight: '1'));
+      _selectedExamsCodeId = kCustomExamsCodeId;
+      _syncComponentWeightsFromLists();
+    }
+
+    _applyingTemplate = false;
+    _didPrefill = true;
   }
 
   @override
@@ -98,13 +172,30 @@ class _CreateCustomCoursePageState extends State<CreateCustomCoursePage> {
     return double.tryParse(raw.trim().replaceAll(',', '.'));
   }
 
-  void _redistributeEqual(List<_GradeRow> rows) {
-    if (rows.isEmpty) return;
-    final n = rows.length;
-    final each = 1.0 / n;
-    for (var i = 0; i < n; i++) {
-      final weight = i == n - 1 ? (1.0 - each * (n - 1)) : each;
-      rows[i].weightController.text = _formatWeight(weight);
+  double _sumWeights(List<_GradeRow> rows) {
+    var sum = 0.0;
+    for (final row in rows) {
+      final w = _parseWeight(row.weightController.text);
+      if (w != null) sum += w;
+    }
+    return sum;
+  }
+
+  void _revertToCustom() {
+    if (_applyingTemplate) return;
+    if (_selectedExamsCodeId == kCustomExamsCodeId) return;
+    _selectedExamsCodeId = kCustomExamsCodeId;
+  }
+
+  void _clampWeightField(TextEditingController controller) {
+    final parsed = _parseWeight(controller.text);
+    if (parsed == null) return;
+    final clamped = parsed.clamp(0.0, 1.0);
+    if (clamped != parsed) {
+      controller.text = _formatWeight(clamped);
+      controller.selection = TextSelection.collapsed(
+        offset: controller.text.length,
+      );
     }
   }
 
@@ -120,7 +211,6 @@ class _CreateCustomCoursePageState extends State<CreateCustomCoursePage> {
       _examWeightController.text = '1';
       _assignmentWeightController.text = '0';
     } else {
-      // Mantém o valor atual de provas se já válido; senão 0.5/0.5
       final exam = _parseWeight(_examWeightController.text);
       if (exam == null || exam <= 0 || exam >= 1) {
         _examWeightController.text = '0.5';
@@ -133,7 +223,7 @@ class _CreateCustomCoursePageState extends State<CreateCustomCoursePage> {
   }
 
   void _onExamWeightEdited() {
-    if (_syncingComponentWeights) return;
+    if (_syncingComponentWeights || _applyingTemplate) return;
     if (_exams.isEmpty || _assignments.isEmpty) return;
 
     final exam = _parseWeight(_examWeightController.text);
@@ -145,10 +235,11 @@ class _CreateCustomCoursePageState extends State<CreateCustomCoursePage> {
     }
     _assignmentWeightController.text = _formatWeight(1.0 - clamped);
     _syncingComponentWeights = false;
+    setState(_revertToCustom);
   }
 
   void _onAssignmentWeightEdited() {
-    if (_syncingComponentWeights) return;
+    if (_syncingComponentWeights || _applyingTemplate) return;
     if (_exams.isEmpty || _assignments.isEmpty) return;
 
     final assignment = _parseWeight(_assignmentWeightController.text);
@@ -160,13 +251,64 @@ class _CreateCustomCoursePageState extends State<CreateCustomCoursePage> {
     }
     _examWeightController.text = _formatWeight(1.0 - clamped);
     _syncingComponentWeights = false;
+    setState(_revertToCustom);
+  }
+
+  void _applyTemplate(ExamsCodeTemplate template) {
+    _applyingTemplate = true;
+    for (final row in _exams) {
+      row.dispose();
+    }
+    for (final row in _assignments) {
+      row.dispose();
+    }
+    _exams.clear();
+    _assignments.clear();
+
+    final examWeights = equalWeights(template.examCount);
+    for (var i = 0; i < template.examCount; i++) {
+      _exams.add(_GradeRow(
+        name: 'P${i + 1}',
+        weight: _formatWeight(examWeights[i]),
+      ));
+    }
+
+    final assignmentWeights = equalWeights(template.assignmentCount);
+    for (var i = 0; i < template.assignmentCount; i++) {
+      _assignments.add(_GradeRow(
+        name: 'T${i + 1}',
+        weight: _formatWeight(assignmentWeights[i]),
+      ));
+    }
+
+    _syncingComponentWeights = true;
+    _examWeightController.text = _formatWeight(template.examWeight);
+    _assignmentWeightController.text =
+        _formatWeight(template.assignmentWeight);
+    _syncingComponentWeights = false;
+
+    _selectedExamsCodeId = template.id;
+    _applyingTemplate = false;
+  }
+
+  void _onExamsCodeChanged(String? id) {
+    if (id == null) return;
+    setState(() {
+      if (id == kCustomExamsCodeId) {
+        _selectedExamsCodeId = kCustomExamsCodeId;
+        return;
+      }
+      final template = examsCodeTemplateById(id);
+      if (template == null) return;
+      _applyTemplate(template);
+    });
   }
 
   void _addExam() {
     setState(() {
-      _exams.add(_GradeRow(name: 'P${_exams.length + 1}'));
-      _redistributeEqual(_exams);
+      _exams.add(_GradeRow(name: 'P${_exams.length + 1}', weight: '0'));
       _syncComponentWeightsFromLists();
+      _revertToCustom();
     });
   }
 
@@ -174,16 +316,17 @@ class _CreateCustomCoursePageState extends State<CreateCustomCoursePage> {
     setState(() {
       _exams[index].dispose();
       _exams.removeAt(index);
-      _redistributeEqual(_exams);
       _syncComponentWeightsFromLists();
+      _revertToCustom();
     });
   }
 
   void _addAssignment() {
     setState(() {
-      _assignments.add(_GradeRow(name: 'T${_assignments.length + 1}'));
-      _redistributeEqual(_assignments);
+      _assignments
+          .add(_GradeRow(name: 'T${_assignments.length + 1}', weight: '0'));
       _syncComponentWeightsFromLists();
+      _revertToCustom();
     });
   }
 
@@ -191,8 +334,8 @@ class _CreateCustomCoursePageState extends State<CreateCustomCoursePage> {
     setState(() {
       _assignments[index].dispose();
       _assignments.removeAt(index);
-      _redistributeEqual(_assignments);
       _syncComponentWeightsFromLists();
+      _revertToCustom();
     });
   }
 
@@ -289,6 +432,10 @@ class _CreateCustomCoursePageState extends State<CreateCustomCoursePage> {
         .whereType<Map<String, dynamic>>()
         .toList();
 
+    final examsCode = _selectedExamsCodeId == kCustomExamsCodeId
+        ? null
+        : _selectedExamsCodeId;
+
     final created = await createCustomCourseController.submit(
       code: _codeController.text,
       name: _nameController.text,
@@ -297,6 +444,7 @@ class _CreateCustomCoursePageState extends State<CreateCustomCoursePage> {
       assignmentWeight: assignmentWeight,
       exams: exams,
       assignments: assignments,
+      examsCode: examsCode,
     );
 
     if (!mounted) return;
@@ -327,6 +475,7 @@ class _CreateCustomCoursePageState extends State<CreateCustomCoursePage> {
     String? errorText,
     bool enabled = true,
     bool readOnlyLook = false,
+    EdgeInsetsGeometry? contentPadding,
   }) {
     final muted = !enabled || readOnlyLook;
     return InputDecoration(
@@ -334,7 +483,9 @@ class _CreateCustomCoursePageState extends State<CreateCustomCoursePage> {
       errorText: errorText,
       hintStyle: TextStyle(
         fontSize: 16,
-        color: muted ? AppColors.textFaded.withValues(alpha: 0.6) : AppColors.textFaded,
+        color: muted
+            ? AppColors.textFaded.withValues(alpha: 0.6)
+            : AppColors.textFaded,
       ),
       fillColor: muted ? const Color(0xFFBDBDBD) : AppColors.white,
       filled: true,
@@ -346,7 +497,8 @@ class _CreateCustomCoursePageState extends State<CreateCustomCoursePage> {
         borderRadius: Round.primary,
         borderSide: BorderSide.none,
       ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      contentPadding: contentPadding ??
+          const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
     );
   }
 
@@ -358,6 +510,22 @@ class _CreateCustomCoursePageState extends State<CreateCustomCoursePage> {
         style: TextStyle(
           color: muted ? AppColors.gray : AppColors.white,
           fontSize: 18,
+        ),
+      ),
+    );
+  }
+
+  Widget _sumHint(List<_GradeRow> rows, String label) {
+    if (rows.isEmpty) return const SizedBox.shrink();
+    final sum = _sumWeights(rows);
+    final ok = (sum - 1.0).abs() <= 0.01;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Text(
+        'Soma $label: ${_formatWeight(sum)}${ok ? '' : ' (precisa ser 1)'}',
+        style: TextStyle(
+          color: ok ? AppColors.gray : const Color(0xFFFFCC80),
+          fontSize: 12,
         ),
       ),
     );
@@ -405,11 +573,48 @@ class _CreateCustomCoursePageState extends State<CreateCustomCoursePage> {
     );
   }
 
+  Widget _examsCodeSelector() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _sectionTitle('Critério de avaliação'),
+        DropdownButtonFormField<String>(
+          key: ValueKey(_selectedExamsCodeId),
+          initialValue: _selectedExamsCodeId,
+          isExpanded: true,
+          dropdownColor: AppColors.white,
+          style: const TextStyle(fontSize: 15, color: AppColors.black),
+          decoration: _fieldDecoration(),
+          items: examsCodeTemplates
+              .map(
+                (t) => DropdownMenuItem<String>(
+                  value: t.id,
+                  child: Text(
+                    t.dropdownLabel,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              )
+              .toList(),
+          onChanged: _onExamsCodeChanged,
+        ),
+        const Padding(
+          padding: EdgeInsets.only(top: 6),
+          child: Text(
+            'Escolher um critério preenche provas/trabalhos. Editar depois volta para CUSTOM.',
+            style: TextStyle(color: AppColors.gray, fontSize: 12),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _gradeList({
     required String title,
     required List<_GradeRow> rows,
     required VoidCallback onAdd,
     required void Function(int index) onRemove,
+    required String sumLabel,
   }) {
     final empty = rows.isEmpty;
     return Column(
@@ -421,9 +626,9 @@ class _CreateCustomCoursePageState extends State<CreateCustomCoursePage> {
             IconButton(
               onPressed: onAdd,
               tooltip: 'Adicionar',
-              icon: Icon(
+              icon: const Icon(
                 Icons.add_circle,
-                color: empty ? AppColors.white : AppColors.white,
+                color: AppColors.white,
               ),
             ),
           ],
@@ -443,6 +648,7 @@ class _CreateCustomCoursePageState extends State<CreateCustomCoursePage> {
               style: TextStyle(color: AppColors.gray, fontSize: 13),
             ),
           ),
+        if (!empty) _sumHint(rows, sumLabel),
         ...List.generate(rows.length, (index) {
           final row = rows[index];
           return Padding(
@@ -450,24 +656,37 @@ class _CreateCustomCoursePageState extends State<CreateCustomCoursePage> {
             child: Row(
               children: [
                 Expanded(
-                  flex: 3,
                   child: TextFormField(
                     controller: row.nameController,
                     style: const TextStyle(fontSize: 16, color: AppColors.black),
                     decoration: _fieldDecoration(hint: 'Nome'),
+                    onChanged: (_) => setState(_revertToCustom),
                   ),
                 ),
                 const SizedBox(width: 8),
-                Expanded(
+                SizedBox(
+                  width: 80,
                   child: TextFormField(
                     controller: row.weightController,
+                    textAlign: TextAlign.center,
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),
                     inputFormatters: [
                       FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+                      LengthLimitingTextInputFormatter(5),
                     ],
                     style: const TextStyle(fontSize: 16, color: AppColors.black),
-                    decoration: _fieldDecoration(hint: 'Peso'),
+                    decoration: _fieldDecoration(
+                      hint: 'Peso',
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 12,
+                      ),
+                    ),
+                    onChanged: (_) {
+                      _clampWeightField(row.weightController);
+                      setState(_revertToCustom);
+                    },
                   ),
                 ),
                 IconButton(
@@ -519,13 +738,13 @@ class _CreateCustomCoursePageState extends State<CreateCustomCoursePage> {
                       ),
                     ),
                   ),
-             
                   const SizedBox(height: 8),
                   Expanded(
                     child: Form(
                       key: _formKey,
                       child: ListView(
                         children: [
+                          _examsCodeSelector(),
                           _sectionTitle('Nome *'),
                           TextFormField(
                             controller: _nameController,
@@ -590,12 +809,14 @@ class _CreateCustomCoursePageState extends State<CreateCustomCoursePage> {
                             rows: _exams,
                             onAdd: _addExam,
                             onRemove: _removeExam,
+                            sumLabel: 'provas',
                           ),
                           _gradeList(
                             title: 'Trabalhos',
                             rows: _assignments,
                             onAdd: _addAssignment,
                             onRemove: _removeAssignment,
+                            sumLabel: 'trabalhos',
                           ),
                           _sectionTitle('Período (opcional)'),
                           TextFormField(
